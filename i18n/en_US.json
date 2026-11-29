@@ -3,8 +3,17 @@
   "toggleContinuous": "Start / stop continuous annotation",
   "applyAnnotation": "Annotate once with the current tool",
   "messages": {
+    "清除样式（清除选中文字的全部格式）": "Clear all formatting from selected text",
+    "请先选中需要清除样式的正文文字": "Select the body text whose formatting you want to clear first",
+    "清除样式未完成，请重新选择文字后重试": "Formatting was not cleared. Select the text again and retry.",
     "请求失败（{0}）": "Request failed ({0})",
     "思源接口返回错误": "SiYuan returned an error",
+    "暂时无法读取标注工具配置": "Could not load saved annotation tools",
+    "重新读取标注工具配置": "Retry loading annotation tools",
+    "复制当前结果为 Markdown": "Copy current results as Markdown",
+    "已复制 {0} 处标注": "Copied {0} annotations",
+    "无法复制标注，请检查浏览器的剪贴板权限后重试": "Could not copy annotations. Check your browser’s clipboard permissions and try again.",
+    "原文": "Source",
     "文档内容暂不可用，请确认文档仍然存在且已解锁": "Document unavailable. Check that it still exists and is unlocked.",
     "部分原文块不存在或不可读取，请刷新后重试": "Some source blocks are missing or unreadable. Refresh and try again.",
     "字色 {0}": "Text {0}",
@@ -321,6 +330,14 @@
     "当前思源版本暂不支持打开颜色管理，请升级后重试": "This SiYuan version cannot open the color manager; update and try again",
     "未能打开思源颜色管理，请从思源设置中打开": "Could not open the SiYuan color manager; open it from SiYuan settings",
     "当前工作空间不可修改颜色": "Colors cannot be modified in the current workspace",
-    "预览环境仅展示原生管理入口，请在思源中修改颜色。": "The preview only demonstrates the native manager entry. Edit colors in SiYuan."
+    "预览环境仅展示原生管理入口，请在思源中修改颜色。": "The preview only demonstrates the native manager entry. Edit colors in SiYuan.",
+    "启用标注大纲": "Enable annotation outline",
+    "停用标注大纲以释放索引内存": "Disable annotation outline to release index memory",
+    "标注大纲已停用": "Annotation outline is disabled",
+    "开启顶部开关以查看大纲。": "Turn on the switch above to view the outline.",
+    "定位当前位置": "Locate current position",
+    "开启顶部开关以查看大纲，标注工具仍可使用。": "Turn on the switch above to view the outline. Annotation tools are still available.",
+    "请先启用标注大纲": "Enable annotation outline first",
+    "大纲开关保存失败，当前状态仍然有效，重启后可能无法保留": "Could not save the outline setting. The current state still applies but may not persist after restart."
   }
 }

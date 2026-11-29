@@ -4,6 +4,7 @@ import { nativeStyles, nativeDefaultGroup, nativeRef, nativeUnavailableMessage, 
 import { button, element, icon, renderToolPreview } from "./ui";
 
 interface PickerOptions {
+  readOnly?: boolean;
   label?: string;
   groups?: NativeStyleGroup[];
   recent?: boolean;
@@ -32,6 +33,7 @@ export class StylePicker {
     this.positionPopup();
   };
   constructor(private choose: (id: string) => void, private options: PickerOptions = {}) {
+    this.element.classList.toggle("sya-readonly", !!options.readOnly);
     this.summary.setAttribute("aria-label", options.label || t("思源样式"));
     if (typeof this.body.showPopover === "function") this.body.popover = "manual";
     this.element.append(this.summary, this.body);
@@ -48,6 +50,8 @@ export class StylePicker {
         this.positionPopup();
         window.addEventListener("resize", this.reposition);
         window.addEventListener("scroll", this.reposition, true);
+        window.visualViewport?.addEventListener("resize", this.reposition);
+        window.visualViewport?.addEventListener("scroll", this.reposition);
       }
       document.addEventListener("pointerdown", this.outside, true);
       document.addEventListener("keydown", this.escape, true);
@@ -88,9 +92,10 @@ export class StylePicker {
       if (this.options.groups && !this.options.groups.includes(group)) continue;
       this.section(title, tools.filter(tool => tool.nativeRef?.group === group && !tool.hidden), group);
     }
-    this.section(t("组合工具"), tools.filter(tool => !tool.nativeRef), undefined, this.options.manageTools, this.options.createTool);
+    this.section(t("组合工具"), tools.filter(tool => !tool.nativeRef), undefined,
+      this.options.readOnly ? undefined : this.options.manageTools, this.options.readOnly ? undefined : this.options.createTool);
     if (current?.hidden) this.section(t("当前样式（已隐藏）"), [current]);
-    this.body.append(element("p", "sya-picker-help", t("配色和样式在思源文字样式面板中管理")));
+    if (!this.options.readOnly) this.body.append(element("p", "sya-picker-help", t("配色和样式在思源文字样式面板中管理")));
     this.positionPopup();
   }
   private section(title: string, tools: AnnotationTool[], group?: NativeStyleGroup, manageTools?: () => void, createTool?: () => void): void {
@@ -108,10 +113,10 @@ export class StylePicker {
       swatch.setAttribute("aria-pressed", String(tool.id === this.selected));
       const preview = element("span", "sya-swatch__sample", tool.nativeRef?.group === "backgroundColor" ? " " : "A");
       renderToolPreview(preview, tool); swatch.append(preview);
-      if (!tool.nativeRef && this.options.context) swatch.addEventListener("contextmenu", event => { event.preventDefault(); this.close(); this.options.context!(tool, event); });
+      if (!this.options.readOnly && !tool.nativeRef && this.options.context) swatch.addEventListener("contextmenu", event => { event.preventDefault(); this.close(); this.options.context!(tool, event); });
       grid.append(swatch);
     }
-    if (group === "style1" || group === "color" || group === "backgroundColor") {
+    if (!this.options.readOnly && (group === "style1" || group === "color" || group === "backgroundColor")) {
       const manage = button("sya-swatch sya-manage-native-colors", t("管理{0}", title), icon("settings"), () => {
         this.close(); this.summary.focus({ preventScroll: true }); nativeStyles.manageColors?.(group);
       });
@@ -134,23 +139,29 @@ export class StylePicker {
   private positionPopup(): void {
     if (!this.body.popover || !this.body.matches(":popover-open")) return;
     const anchor = this.summary.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const topEdge = viewport?.offsetTop ?? 0, leftEdge = viewport?.offsetLeft ?? 0;
+    const bottomEdge = topEdge + (viewport?.height ?? window.innerHeight);
+    const rightEdge = leftEdge + (viewport?.width ?? window.innerWidth);
     const margin = 12, gap = 6;
-    const below = Math.max(0, window.innerHeight - anchor.bottom - gap - margin);
-    const above = Math.max(0, anchor.top - gap - margin);
+    const below = Math.max(0, bottomEdge - anchor.bottom - gap - margin);
+    const above = Math.max(0, anchor.top - topEdge - gap - margin);
     const targetHeight = Math.min(380, this.body.scrollHeight + this.body.offsetHeight - this.body.clientHeight);
     const openAbove = below < targetHeight && above > below;
     this.body.style.setProperty("--sya-picker-max-height", `${Math.min(380, openAbove ? above : below)}px`);
     const bounds = this.body.getBoundingClientRect();
-    const left = Math.max(margin, Math.min(anchor.left, window.innerWidth - bounds.width - margin));
+    const left = Math.max(leftEdge + margin, Math.min(anchor.left, rightEdge - bounds.width - margin));
     const top = openAbove ? anchor.top - gap - bounds.height : anchor.bottom + gap;
     this.body.style.setProperty("--sya-picker-left", `${left}px`);
-    this.body.style.setProperty("--sya-picker-top", `${Math.max(margin, top)}px`);
+    this.body.style.setProperty("--sya-picker-top", `${Math.max(topEdge + margin, top)}px`);
   }
   private unlisten(): void {
     document.removeEventListener("pointerdown", this.outside, true);
     document.removeEventListener("keydown", this.escape, true);
     window.removeEventListener("resize", this.reposition);
     window.removeEventListener("scroll", this.reposition, true);
+    window.visualViewport?.removeEventListener("resize", this.reposition);
+    window.visualViewport?.removeEventListener("scroll", this.reposition);
     if (this.body.popover && this.body.matches(":popover-open")) this.body.hidePopover();
   }
   private close(): void { this.element.open = false; this.unlisten(); }

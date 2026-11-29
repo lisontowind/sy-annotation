@@ -84,6 +84,16 @@
 .sya-header .block__logo > .sya-icon {
   color: var(--sya-accent);
 }
+.sya-outline-toggle { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 32px; width: 32px; height: 28px; padding: 0; border: 0; border-radius: 4px; background: transparent; }
+.sya-outline-toggle:hover { background: var(--sya-hover); }
+.sya-toggle-track { display: block; position: relative; width: 26px; height: 15px; border-radius: 8px; background: var(--sya-muted); }
+.sya-toggle-track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: var(--sya-bg); }
+.sya-outline-toggle[aria-checked="true"] .sya-toggle-track { background: var(--sya-accent); }
+.sya-outline-toggle[aria-checked="true"] .sya-toggle-track::after { left: 13px; }
+.sya-outline-toggle:disabled { cursor: wait; opacity: .5; }
+.sya-panel[data-outline-enabled="false"] :is(.sya-refresh, .sya-document__count, .sya-filters, .sya-tree-label, .sya-tree) { display: none; }
+.sya-outline-paused { flex: 1; }
+.sya-outline-paused[hidden] { display: none; }
 .sya-icon {
   display: inline-block;
   width: 16px;
@@ -335,6 +345,20 @@
 .sya-tree[aria-busy="true"] {
   opacity: 0.65;
 }
+.sya-copy-markdown:disabled { opacity: 0.4; cursor: default; }
+.sya-config-notice:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 12px 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--sya-border);
+  border-radius: 6px;
+  color: var(--sya-muted);
+  font-size: 12px;
+}
+.sya-retry-config { flex-shrink: 0; }
 .sya-section {
   margin-bottom: 6px;
 }
@@ -666,6 +690,13 @@
   padding: 4px 6px;
   gap: 4px;
   flex-shrink: 0;
+}
+.sya-tools .sya-tools__controls > .sya-action-icon {
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  flex: 0 0 30px;
 }
 .sya-panel .sya-button { min-width: 0; }
 .sya-panel .sya-button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -1066,4 +1097,28 @@
   .sya-rule-actions { gap: 6px; }
   .sya-rule-actions > .sya-rule-op { flex: 1 1 100%; }
   .sya-rule-condition { padding: 8px; gap: 6px; }
+}
+/* Mobile outline is a reading surface; desktop density stays independent. */
+.sya-panel.sya-readonly { padding-bottom: env(safe-area-inset-bottom, 0px); }
+.sya-readonly .sya-icon-button, .sya-readonly .sya-outline-toggle { width: 44px; height: 44px; min-width: 44px; flex-basis: 44px; }
+.sya-readonly .sya-button, .sya-readonly .sya-text-input, .sya-readonly.sya-style-picker > summary,
+.sya-readonly .sya-style-picker > summary { min-height: 44px; }
+.sya-readonly .sya-search { min-height: 44px; }
+.sya-readonly :is(input, select) { font-size: 16px; }
+.sya-panel.sya-readonly .sya-header { padding: 0 8px; gap: 2px; }
+.sya-panel.sya-readonly .sya-filters { display: flex; flex-direction: column; }
+.sya-readonly .sya-filter-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.sya-readonly .sya-filter-actions .sya-style-filter, .sya-readonly .sya-filter-actions .sya-more-filters { grid-area: auto; }
+.sya-readonly .sya-heading__toggle { min-width: 44px; min-height: 44px; }
+.sya-readonly .sya-heading__link { min-height: 44px; }
+.sya-readonly .sya-card { min-height: 44px; padding-top: 10px; padding-bottom: 10px; }
+.sya-readonly .sya-tree { overscroll-behavior: contain; touch-action: pan-y; }
+.sya-readonly .sya-picker-grid .sya-swatch { width: 44px; height: 44px; min-width: 44px; }
+.sya-readonly.sya-filter-dialog { max-width: calc(100vw - 16px); max-height: calc(100dvh - 24px); }
+.sya-readonly .sya-rule-condition { grid-template-columns: minmax(0, 1fr) 90px 44px; grid-template-areas: "field comparison remove" "value value value"; }
+.sya-readonly .sya-rule-group { padding: 8px; }
+.sya-readonly .sya-rule-group .sya-rule-group { margin-left: 0; }
+@media (max-width: 360px) {
+  .sya-panel.sya-readonly .sya-filter-actions { grid-template-columns: minmax(0, 1fr); }
+  .sya-readonly .sya-rule-condition { grid-template-columns: minmax(0, 1fr) 44px; grid-template-areas: "field remove" "comparison comparison" "value value"; }
 }

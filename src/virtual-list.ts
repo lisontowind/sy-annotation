@@ -5,6 +5,12 @@ export interface VirtualRow {
   render(): HTMLElement;
 }
 
+export interface VirtualScrollAnchor {
+  key?: string;
+  offset: number;
+  index: number;
+}
+
 /** Variable-height list with stable scroll anchors and bounded DOM (visible rows + 8 each side). */
 export class VirtualList {
   private rows: VirtualRow[] = [];
@@ -32,7 +38,7 @@ export class VirtualList {
     viewport.addEventListener("scroll", this.schedule, { passive: true });
     if (typeof ResizeObserver !== "undefined") {
       this.observer = new ResizeObserver((entries) => {
-        const anchor = this.anchor();
+        const anchor = this.getScrollAnchor();
         let changed = false;
         for (const entry of entries) {
           const key = (entry.target as HTMLElement).dataset.key!;
@@ -56,10 +62,16 @@ export class VirtualList {
       });
       this.viewportObserver = new ResizeObserver(() => {
         const width = viewport.clientWidth;
-        if (width !== this.viewportWidth) {
+        if (width > 0 && width !== this.viewportWidth) {
+          const anchor = this.getScrollAnchor();
           this.viewportWidth = width;
           this.sizes.clear();
+          for (const [key, row] of this.mounted) {
+            const height = row.getBoundingClientRect().height;
+            if (height > 0) this.sizes.set(key, height);
+          }
           this.rebuildOffsets();
+          this.restore(anchor);
         }
         this.draw();
       });
@@ -67,7 +79,7 @@ export class VirtualList {
     }
   }
   setRows(rows: VirtualRow[], reset = false): void {
-    const anchor = this.anchor();
+    const anchor = this.getScrollAnchor();
     const layoutChanged = rows.length !== this.rows.length || rows.some((row, i) => row.key !== this.rows[i].key || row.estimate !== this.rows[i].estimate);
     this.rows = rows;
     if (layoutChanged) {
@@ -87,6 +99,9 @@ export class VirtualList {
     this.draw();
     return true;
   }
+  mountedRow(key: string): HTMLElement | undefined {
+    return this.mounted.get(key);
+  }
   private rebuildOffsets(): void {
     this.offsets = [0];
     for (const row of this.rows)
@@ -105,7 +120,7 @@ export class VirtualList {
     }
     return Math.min(low, Math.max(0, this.rows.length - 1));
   }
-  private anchor(): { key?: string; offset: number; index: number } {
+  getScrollAnchor(): VirtualScrollAnchor {
     const index = this.lowerBound(this.viewport.scrollTop);
     return {
       key: this.rows[index]?.key,
@@ -113,11 +128,11 @@ export class VirtualList {
       index,
     };
   }
-  private restore(anchor: {
-    key?: string;
-    offset: number;
-    index: number;
-  }): void {
+  restoreScrollAnchor(anchor: VirtualScrollAnchor): void {
+    this.restore(anchor);
+    this.draw();
+  }
+  private restore(anchor: VirtualScrollAnchor): void {
     let index = anchor.key
       ? (this.indices.get(anchor.key) ?? -1)
       : 0;
@@ -186,5 +201,9 @@ export class VirtualList {
     this.observer?.disconnect();
     this.viewportObserver?.disconnect();
     if (this.frame !== undefined) cancelAnimationFrame(this.frame);
+    this.rows = []; this.sizes.clear(); this.offsets = [0];
+    this.mounted.clear(); this.versions.clear(); this.indices.clear();
+    this.body.replaceChildren();
+    this.viewport.replaceChildren();
   }
 }

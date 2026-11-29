@@ -10,6 +10,9 @@ class Bus {
 export const bus = new Bus();
 export let current: IProtyle;
 export const setEditor = (editor: IProtyle) => { current = editor; };
+export const getFrontend = () => new URLSearchParams(location.search).get("frontend") || "browser-desktop";
+export const getActiveEditor = () => current ? { protyle: current } : undefined;
+let dockOptions: { init: (dock: { element: HTMLElement }) => void; destroy?: (this: { element: HTMLElement }) => void; update?: () => void };
 export class Plugin {
   app = {};
   eventBus = bus;
@@ -19,12 +22,32 @@ export class Plugin {
   async loadData(key: string) { return JSON.parse(localStorage.getItem(key) ?? "null"); }
   async saveData(key: string, data: unknown) { localStorage.setItem(key, JSON.stringify(data)); }
   addIcons(svg: string) { const node = document.createElement("div"); node.innerHTML = `<svg style="display:none">${svg}</svg>`; document.body.append(node); }
-  addDock(options: { init: (dock: { element: HTMLElement }) => void }) { options.init({ element: document.querySelector<HTMLElement>("#dock")! }); }
+  addDock(options: typeof dockOptions) { dockOptions = options; options.init({ element: document.querySelector<HTMLElement>("#dock")! }); }
   addCommand(command: { langKey: string; callback: () => void }) { this.commands.push(command); }
   addTopBar(options: { callback: () => void; title?: string }) { const button = document.createElement("button"); button.textContent = `✎ ${options.title ?? t("标注工具栏")}`; button.addEventListener("click", options.callback); document.querySelector("#topbar")!.append(button); return button; }
 }
 export const getAllEditor = () => [{ protyle: current }];
-export const getActiveTab = () => ({ model: { editor: { protyle: current } } });
+export const getActiveTab = () => {
+  if (getFrontend().includes("mobile")) throw new Error("getActiveTab is unavailable on mobile");
+  return { model: { editor: { protyle: current } } };
+};
+export const reopenDock = () => {
+  const element = document.querySelector<HTMLElement>("#dock")!;
+  dockOptions.destroy?.call({ element }); dockOptions.init({ element });
+  document.body.classList.remove("preview-reading");
+};
+export const mobileJumps: { id: string; action?: string[] }[] = [];
+export const openMobileFileById = (_app: unknown, id: string, action?: string[], _position?: string, _notebook?: string, afterOpen?: (protyle: IProtyle) => void) => {
+  mobileJumps.push({ id, action });
+  const api = (window as any).annotationPreview;
+  if (!current.wysiwyg?.element.querySelector(`[data-node-id="${CSS.escape(id)}"]`)) {
+    const source = document.createElement("div"); source.innerHTML = api.sourceDOM;
+    const block = source.querySelector(`[data-node-id="${CSS.escape(id)}"]`);
+    if (block) current.wysiwyg!.element.append(block);
+  }
+  document.body.classList.add("preview-reading");
+  setTimeout(() => { afterOpen?.(current); bus.emit("loaded-protyle-dynamic", { protyle: current }); }, 0);
+};
 export const openTab = (options: { doc: { id: string } }) => { document.querySelector(`[data-node-id="${options.doc.id}"]`)?.scrollIntoView({ block: "center" }); bus.emit("loaded-protyle-dynamic", { protyle: current }); };
 let messageTimer: ReturnType<typeof setTimeout>;
 export const showMessage = (text: string) => {

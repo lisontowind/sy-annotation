@@ -2,7 +2,7 @@
 
 **Turn highlights into a structured review.**
 
-Annotation Outline is a desktop plugin for SiYuan Note. It collects highlights, text colors and underlines from your current document into a heading-based sidebar. Mark important passages while reading, then revisit them in context and click a card to return to the source.
+Annotation Outline is a plugin for SiYuan Note. It collects highlights, text colors and underlines from your current document into a heading-based sidebar. Annotate on desktop, or review and filter existing annotations on mobile. Click a card to return to the source.
 
 [简体中文](README.md) · [Development and validation (Chinese)](docs/DEVELOPMENT.md)
 
@@ -27,6 +27,9 @@ Open a document and the Annotation Outline dock on the right. Select a style in 
 
 - **Annotate once:** click “Annotate” to apply to an existing selection. Without a selection, the tool waits for your next selection and exits after one annotation.
 - **Continuous annotation:** click “Continuous”, then select passages repeatedly. Switch styles while working. Press `Esc` or click the stop button to finish.
+- **Clear formatting:** select text and click the eraser to remove all inline formatting while preserving links, block references and memos. A cross-paragraph clear is one undo step. Without a selection, a message asks you to select text first.
+
+Action buttons in the dock and floating toolbar use icons with hover hints. The style list no longer includes “Default style”; “Default text color” and “Default background color” still reset their respective colors.
 
 Choosing a style alone does not change an existing selection or enable continuous annotation. The dock's pen button opens a floating toolbar; the SiYuan top-bar button and shortcut can also toggle it.
 
@@ -36,7 +39,11 @@ Choosing a style alone does not change an existing selection or enable continuou
 
 Cards are organized under their headings. Empty branches are hidden. Search annotation text or heading names, combine search with a quick style filter, and click a card to return to the source.
 
+Use the copy button next to the result count to copy the current results as Markdown excerpts grouped by heading, with a source block link for each annotation. Results include annotations in collapsed sections and blocks the editor has yet to load. The plugin remembers the search, filters, collapsed sections and list position for the 50 most recent documents in the current session, and restores them when you switch back or reopen the dock.
+
 The crosshair locates the annotation under the cursor or a nearby annotation in the same section. Double-click to enable automatic following. If filters hide the target, the plugin asks you to clear them without changing them automatically.
+
+The “Enable annotation outline” switch at the top of the dock is on by default and remembers your choice. Turning it off stops indexing and automatic updates and releases the index worker and list caches. Both toolbars still support annotation, continuous annotation, clearing formatting and tool management. Turning it back on reloads the current document, resets search, filters and collapsed sections, and leaves automatic following off. The switch is temporarily unavailable while a document batch change is being committed. The setting is stored separately in `data/storage/petal/sy-annotation/settings.json`.
 
 ![Review, search and locate annotations](https://cdn.jsdelivr.net/gh/lisontowind/sy-annotation@0.4.1/docs/assets/en/usage-02-outline.png)
 
@@ -80,11 +87,15 @@ Third-party themes can produce different results.
 
 ## Installation and compatibility
 
-Current version: **0.4.4**. Declared minimum SiYuan version: **3.2.0**. Native annotation, color management and default color restoration were validated in an isolated SiYuan **3.8.10** workspace. Chinese and English screenshots come from that workspace. Older versions without the native style library use built-in styles and show an update notice.
+Current version: **0.4.5**. Declared minimum SiYuan version: **3.2.0**. Native annotation, color management and default color restoration were validated in an isolated SiYuan **3.8.10** workspace. Chinese and English screenshots come from that workspace. Older versions without the native style library use built-in styles and show an update notice.
 
 **Chinese and English interfaces are supported.** The plugin follows SiYuan's interface language. Change SiYuan's language and restart as prompted. The sidebar, toolbar, filters, batch changes, tool settings and messages are localized. Custom tool names and document content stay as you wrote them.
 
-Supports desktop, desktop browser and desktop windows; dock support in separate windows depends on SiYuan. Mobile and PDF-canvas annotations are outside this version's scope. Cross-device synchronization, third-party themes and multiwindow combinations require further testing in your environment.
+Supports desktop, desktop browser, desktop windows, mobile apps and mobile browsers; dock support in separate windows depends on SiYuan. Mobile provides outline viewing only. PDF-canvas annotations are outside this version's scope. Cross-device synchronization, third-party themes and multiwindow combinations require further testing in your environment.
+
+**On mobile:** open a document, expand the right sidebar and select the Annotation Outline icon. Heading folding, search, style and advanced filters, counts, refresh and current-position location remain available. Tapping a heading or annotation closes the sidebar and opens the source, including blocks that have not loaded yet, without requesting editor focus or selecting text.
+
+Mobile does not provide annotation toolbars, single or continuous annotation, formatting removal, style replacement, or tool and color management. Existing tool configuration is read without automatic migration writes. The outline switch remains available; automatic following is desktop-only. Filtering, copying excerpts and opening source blocks were verified in the SiYuan 3.8.11 mobile browser layout. Physical Android and iOS app testing is still pending.
 
 Search for “标注大纲” in Settings → Bazaar → Plugins. For manual installation:
 

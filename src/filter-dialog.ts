@@ -37,11 +37,22 @@ export class FilterDialog {
   private version = 0;
   private closed = false;
   private pickers: StylePicker[] = [];
+  private resize = () => {
+    if (!this.readOnly || !window.visualViewport) return;
+    const viewport = window.visualViewport;
+    this.element.style.position = "fixed";
+    this.element.style.top = `${viewport.offsetTop + 12}px`;
+    this.element.style.bottom = "auto";
+    this.element.style.marginTop = this.element.style.marginBottom = "0";
+    this.element.style.maxHeight = `${Math.max(0, viewport.height - 24)}px`;
+  };
   constructor(
     private annotations: Annotation[], private headings: Heading[], private tools: AnnotationTool[],
     private environment: ColorEnvironment, private rootId: string, private query: AnnotationQuery,
     private runQuery: (request: QueryRequest) => Promise<QueryResult>, private commit: (rule: FilterRule) => void,
+    private readOnly = false,
   ) {
+    this.element.classList.toggle("sya-readonly", readOnly);
     this.rule = structuredClone(query.rule);
     const header = element("div", "sya-manager__header");
     const heading = element("div", "sya-dialog-heading");
@@ -56,6 +67,11 @@ export class FilterDialog {
     this.element.append(header, this.body, footer);
     this.element.addEventListener("cancel", () => this.close());
     nativeStyles.applyScope(this.element); document.body.append(this.element); this.element.showModal(); this.render();
+    if (readOnly) {
+      this.resize();
+      window.visualViewport?.addEventListener("resize", this.resize);
+      window.visualViewport?.addEventListener("scroll", this.resize);
+    }
   }
   private options(field: RuleField): [string, string][] {
     if (field === "tool") return this.tools.filter(tool => !tool.nativeRef).map((tool) => [tool.id, toolLabel(tool)]);
@@ -93,7 +109,7 @@ export class FilterDialog {
     if (rule.value && !options.some(([key]) => key === rule.value)) options.push([rule.value, t("原条件（当前文档未出现）")]);
     let value: HTMLElement;
     if (rule.field === "nativeStyle") {
-      const picker = new StylePicker(id => { rule.value = id; picker.update(this.tools.filter(tool => !!tool.nativeRef), id); void this.preview(); }, { label: t("按原生样式引用查找") });
+      const picker = new StylePicker(id => { rule.value = id; picker.update(this.tools.filter(tool => !!tool.nativeRef), id); void this.preview(); }, { label: t("按原生样式引用查找"), readOnly: this.readOnly });
       picker.update(this.tools.filter(tool => !!tool.nativeRef), rule.value);
       this.pickers.push(picker);
       picker.element.classList.add("sya-rule-value"); value = picker.element;
@@ -117,5 +133,10 @@ export class FilterDialog {
     if (this.closed) return;
     this.environment = environment; nativeStyles.applyScope(this.element); this.render();
   }
-  close(): void { this.closed = true; this.version++; for (const picker of this.pickers) picker.destroy(); this.element.remove(); }
+  close(): void {
+    this.closed = true; this.version++;
+    window.visualViewport?.removeEventListener("resize", this.resize);
+    window.visualViewport?.removeEventListener("scroll", this.resize);
+    for (const picker of this.pickers) picker.destroy(); this.element.remove();
+  }
 }

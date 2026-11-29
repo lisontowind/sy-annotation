@@ -111,6 +111,22 @@ export function applyAnnotation(
     protyle.toolbar!.element?.classList.add("fn__none");
     return true;
   }
+  return transformSelection({ protyle, range }, style);
+}
+
+/** Remove authored inline formatting without removing links, references or memos. */
+export function clearSelectionFormatting(selection: EditorSelection): boolean {
+  return transformSelection(selection);
+}
+
+const INLINE_TAGS: Record<string, string> = {
+  MARK: "mark", U: "u", STRONG: "strong", B: "strong", EM: "em", I: "em",
+  S: "s", DEL: "s", SUP: "sup", SUB: "sub", CODE: "code", KBD: "kbd", A: "a",
+};
+const FORMATTING_TYPES = new Set([...VISUAL_MARKS, "text", "code", "kbd"]);
+
+function transformSelection({ protyle, range }: EditorSelection, style?: AnnotationStyle): boolean {
+  if (!validateSelection(protyle, range)) return false;
   const instance = protyle.getInstance?.();
   if (!instance?.updateBatchTransaction)
     throw new Error(t("当前思源编辑器缺少批量文字格式事务接口"));
@@ -121,96 +137,146 @@ export function applyAnnotation(
     start,
     end,
   }));
-  // Prepare off-document first, so repainting identical formatting never creates a no-op undo step.
-  const jobs = segments
-    .map((segment, index) => {
-      const { node, block } = segment;
-      const span = document.createElement("span");
-      const ancestors: HTMLElement[] = [];
-      for (
-        let parent = node.parentElement;
-        parent && parent !== block && parent.contentEditable !== "true";
-        parent = parent.parentElement
-      )
-        ancestors.unshift(parent);
-      const types = new Set<string>();
-      const tags: Record<string, string> = {
-        MARK: "mark",
-        U: "u",
-        STRONG: "strong",
-        B: "strong",
-        EM: "em",
-        I: "em",
-        S: "s",
-        DEL: "s",
-        SUP: "sup",
-        SUB: "sub",
-      };
-      for (const parent of ancestors) {
-        for (const type of (parent.getAttribute("data-type") ?? "").split(" "))
-          if (type && !type.startsWith("Node")) types.add(type);
-        if (tags[parent.tagName]) types.add(tags[parent.tagName]);
-        for (const attribute of parent.attributes)
-          if (
-            (attribute.name.startsWith("data-") &&
-              attribute.name !== "data-type") ||
-            attribute.name === "title"
-          )
-            span.setAttribute(attribute.name, attribute.value);
-        for (let i = 0; i < parent.style.length; i++) {
-          const property = parent.style[i];
-          span.style.setProperty(
-            property,
-            parent.style.getPropertyValue(property),
-            parent.style.getPropertyPriority(property),
-          );
+  // Resolve each run once, then lift it out of its old inline ancestors. Merely
+  // copying inherited marks into a child compounds native superscript sizing.
+  const runs = segments.map((segment, index) => {
+    const { node, block } = segment;
+    const span = document.createElement("span");
+    const ancestors: HTMLElement[] = [];
+    for (
+      let parent = node.parentElement;
+      parent && parent !== block && parent.getAttribute("contenteditable") !== "true";
+      parent = parent.parentElement
+    )
+      ancestors.unshift(parent);
+    const types = new Set<string>();
+    let scripts = 0;
+    let formatted = false;
+    const addType = (type: string) => {
+      if (type === "sup" || type === "sub") {
+        types.delete(type === "sup" ? "sub" : "sup");
+        span.style.removeProperty("vertical-align");
+      }
+      types.add(type);
+    };
+    for (const parent of ancestors) {
+      const parentTypes = (parent.getAttribute("data-type") ?? "").split(/\s+/).filter(Boolean);
+      if (INLINE_TAGS[parent.tagName]) parentTypes.push(INLINE_TAGS[parent.tagName]);
+      if (parentTypes.some(type => type === "sup" || type === "sub") || /^(super|sub)$/.test(parent.style.verticalAlign)) scripts++;
+      formatted ||= parentTypes.some(type => FORMATTING_TYPES.has(type)) || !!parent.style.length;
+      for (const type of parentTypes) if (!type.startsWith("Node")) addType(type);
+      for (const attribute of parent.attributes)
+        if (
+          (attribute.name.startsWith("data-") &&
+            attribute.name !== "data-type") ||
+          attribute.name === "title"
+        )
+          span.setAttribute(attribute.name, attribute.value);
+      if (parent.tagName === "A" && parent.hasAttribute("href")) span.dataset.href = parent.getAttribute("href")!;
+      for (let i = 0; i < parent.style.length; i++) {
+        const property = parent.style[i];
+        if (property === "vertical-align" && /^(super|sub)$/.test(parent.style.verticalAlign)) {
+          if (types.has("sup") || types.has("sub")) {
+            addType(parent.style.verticalAlign === "super" ? "sup" : "sub");
+            continue;
+          }
         }
+        span.style.setProperty(
+          property,
+          parent.style.getPropertyValue(property),
+          parent.style.getPropertyPriority(property),
+        );
       }
-      const beforeStyle = span.getAttribute("style");
-      const beforeTypes = [...types].sort().join(" ");
-      for (const mark of style.marks) {
-        if (mark === "sup") types.delete("sub");
-        if (mark === "sub") types.delete("sup");
-        types.add(mark);
-      }
-      for (const [property, value] of Object.entries(style.styles))
-        span.style.setProperty(property, browserColor(value));
-      if (
-        style.marks.includes("u") &&
-        span.style.textDecorationStyle &&
-        !style.styles["text-decoration-style"]
-      )
-        span.style.textDecorationStyle = "solid";
-      if (span.style.textDecorationLine) {
-        const lines = new Set(span.style.textDecorationLine.split(" "));
-        if (types.has("u")) lines.add("underline");
-        if (types.has("s")) lines.add("line-through");
-        span.style.textDecorationLine = [...lines].join(" ");
-      }
-      if (span.style.length) types.add("text");
-      span.dataset.type = [...types].join(" ");
-      if (
-        beforeStyle === span.getAttribute("style") &&
-        beforeTypes === [...types].sort().join(" ")
-      ) {
-        return null;
-      }
-      return { segment, span, index };
-    })
-    .filter((job): job is NonNullable<typeof job> => job !== null);
-  if (!jobs.length) return true;
-  const blocks = [...new Set(jobs.map((job) => job.segment.block))];
-  // One native batch means a combination, including several paragraphs, is one undo step.
-  instance.updateBatchTransaction(blocks, (block) => {
-    for (const { segment, span, index } of jobs) {
-      if (segment.block !== block) continue;
-      const { node, start, end } = segment;
-      if (end < node.length) node.splitText(end);
-      const selected = start ? node.splitText(start) : node;
-      selected.replaceWith(span);
-      span.append(selected);
-      anchors[index] = { node: selected, start: 0, end: selected.length };
     }
+    const beforeStyle = span.getAttribute("style");
+    const beforeTypes = [...types].sort().join(" ");
+    if (!style) {
+      for (const type of FORMATTING_TYPES) types.delete(type);
+      span.removeAttribute("style");
+    } else {
+      for (const mark of style.marks) addType(mark);
+      for (const [property, value] of Object.entries(style.styles)) {
+        if (property === "vertical-align") {
+          if (/^(super|sub)$/.test(value) && (types.has("sup") || types.has("sub"))) {
+            addType(value === "super" ? "sup" : "sub");
+            continue;
+          }
+          types.delete("sup"); types.delete("sub");
+        }
+        span.style.setProperty(property, browserColor(value));
+      }
+    }
+    if (
+      style?.marks.includes("u") &&
+      span.style.textDecorationStyle &&
+      !style.styles["text-decoration-style"]
+    )
+      span.style.textDecorationStyle = "solid";
+    if (span.style.textDecorationLine) {
+      const lines = new Set(span.style.textDecorationLine.split(" "));
+      if (types.has("u")) lines.add("underline");
+      if (types.has("s")) lines.add("line-through");
+      span.style.textDecorationLine = [...lines].join(" ");
+    }
+    if (span.style.length) types.add("text");
+    else types.delete("text");
+    if (types.size) span.dataset.type = [...types].join(" ");
+    const changed = style ? scripts > 1 || beforeStyle !== span.getAttribute("style") || beforeTypes !== [...types].sort().join(" ") : formatted;
+    return { segment, span, index, changed };
+  });
+  const blocks = [...new Set(runs.filter(run => run.changed).map(run => run.segment.block))];
+  const jobs = blocks.map(block => {
+    const selected = new Map(runs.filter(run => run.segment.block === block).map(run => [run.segment.node, run]));
+    const paths = new Set<Node>();
+    for (const node of selected.keys()) for (let parent: Node | null = node; parent && parent !== block; parent = parent.parentNode) paths.add(parent);
+    type Piece = { node: Node; selected: boolean };
+    const visit = (node: Node): Piece[] => {
+      const run = selected.get(node as Text);
+      if (run) {
+        const { start, end } = run.segment;
+        const raw = (node as Text).data;
+        const pieces: Piece[] = [];
+        if (start) pieces.push({ node: document.createTextNode(raw.slice(0, start)), selected: false });
+        const text = document.createTextNode(raw.slice(start, end));
+        const span = run.span;
+        span.append(text);
+        pieces.push({ node: span.attributes.length ? span : text, selected: true });
+        anchors[run.index] = { node: text, start: 0, end: text.length };
+        if (end < raw.length) pieces.push({ node: document.createTextNode(raw.slice(end)), selected: false });
+        return pieces;
+      }
+      if (node !== block && !paths.has(node)) return [{ node: node.cloneNode(true), selected: false }];
+      const pieces = [...node.childNodes].flatMap(visit);
+      const structural = node === block || node instanceof HTMLElement && (node.hasAttribute("contenteditable") || /^(DIV|P|TABLE|TBODY|THEAD|TR|TD|TH|UL|OL|LI|BLOCKQUOTE)$/.test(node.tagName));
+      if (structural) {
+        const clone = node.cloneNode(false);
+        pieces.forEach(piece => clone.appendChild(piece.node));
+        return [{ node: clone, selected: false }];
+      }
+      const result: Piece[] = [];
+      for (const piece of pieces) {
+        if (piece.selected) { result.push(piece); continue; }
+        let group = result[result.length - 1];
+        if (!group || group.selected) { group = { node: node.cloneNode(false), selected: false }; result.push(group); }
+        group.node.appendChild(piece.node);
+      }
+      return result;
+    };
+    return { block, next: visit(block)[0].node };
+  }).filter(job => {
+    if ((job.next as HTMLElement).innerHTML !== job.block.innerHTML) return true;
+    for (const run of runs) if (run.segment.block === job.block) anchors[run.index] = run.segment;
+    return false;
+  });
+  if (!jobs.length) {
+    protyle.toolbar!.range = range;
+    protyle.toolbar!.element?.classList.add("fn__none");
+    return true;
+  }
+  // One native batch means a combination, including several paragraphs, is one undo step.
+  instance.updateBatchTransaction(jobs.map(job => job.block), (block) => {
+    const job = jobs.find(job => job.block === block)!;
+    block.replaceChildren(...job.next.childNodes);
   });
   const painted = document.createRange();
   painted.setStart(anchors[0].node, anchors[0].start);
@@ -262,6 +328,7 @@ export function selectedSegments(
 export function focusAnnotation(
   block: HTMLElement,
   annotation?: Annotation,
+  options: { select?: boolean } = {},
 ): void {
   block.scrollIntoView({ behavior: "smooth", block: "center" });
   block.animate?.(
@@ -271,7 +338,7 @@ export function focusAnnotation(
     ],
     { duration: 1300 },
   );
-  if (!annotation) return;
+  if (!annotation || options.select === false) return;
   const nodes = textNodes(block);
   const text = nodes.map((node) => cleanText(node.data)).join("");
   let start = annotation.start;

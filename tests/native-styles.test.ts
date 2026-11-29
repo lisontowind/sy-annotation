@@ -47,7 +47,9 @@ test("native color fields preserve old values until an explicit choice and do no
 
 test("native defaults restore colors without indexing plain text or swallowing other styles", () => {
   const tools = buildNativeTools(emptyNativeStyles());
-  for (const group of ["style1", "color", "backgroundColor"]) {
+  assert.equal(tools.some(tool => tool.id === "native:style1:default"), false);
+  assert.equal(loadToolConfig({ version: 1, tools: [], selectedId: "native:style1:default" }).selectedId, "native:backgroundColor:12");
+  for (const group of ["color", "backgroundColor"]) {
     const first = tools.find(tool => tool.nativeRef?.group === group)!;
     assert.equal(first.id, `native:${group}:default`); assert.deepEqual(first.styles, {});
     assert.ok(nativeRef(first.id));
@@ -63,9 +65,9 @@ test("native defaults restore colors without indexing plain text or swallowing o
   query.quick = "other"; assert.equal(engine.select(annotations, query).length, 3);
 });
 
-test("replacing with the default style removes authored colors and preserves link identity", () => {
+test("replacing with default text color removes authored colors according to replacement mode and preserves link identity", () => {
   installDOM();
-  const target = buildNativeTools(emptyNativeStyles()).find(tool => tool.id === "native:style1:default")!;
+  const target = buildNativeTools(emptyNativeStyles()).find(tool => tool.id === "native:color:default")!;
   const html = paragraph("p", '<span data-type="a strong u text" data-href="https://example.test" style="color:#123456;background-color:#fedcba">恢复配色</span>');
   const annotations = parseAnnotations(html).annotations;
   for (const mode of ["replace", "preserve"] as const) {

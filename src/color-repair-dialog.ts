@@ -32,11 +32,11 @@ export class ColorRepairDialog {
   constructor(private candidates: (scope: RepairScope) => ColorCandidate[],
     private prepare: (scope: RepairScope, mappings: ColorMapping[], signal: AbortSignal) => Promise<ColorRepairPlan>,
     private commit: (plan: ColorRepairPlan, signal: AbortSignal, progress: ProgressReporter) => Promise<void>,
-    restore: () => Promise<void>, canRestore: boolean) {
+    restore: () => Promise<void>, canRestore: boolean, canRepairDocument = true) {
     this.restoreAvailable = canRestore;
     const header = element("div", "sya-manager__header");
     header.append(element("strong", "", t("修复旧颜色")), button("sya-icon-button", t("关闭颜色修复"), icon("close"), () => this.close()));
-    const scope = selectOptions([["tools", t("旧工具")], ["document", t("当前文档")]], "tools", value => {
+    const scope = selectOptions(canRepairDocument ? [["tools", t("旧工具")], ["document", t("当前文档")]] : [["tools", t("旧工具")]], "tools", value => {
       this.scope = value as RepairScope; this.renderCandidates();
     }, "sya-text-input sya-repair-scope");
     this.controls.append(scope, button("sya-button sya-repair-refresh", t("刷新颜色列表"), t("刷新颜色列表"), () => this.renderCandidates()), this.rows);

@@ -20,6 +20,28 @@ export async function request<T>(
   return result.data;
 }
 
+/** The SDK's loadData falls back to a cached value when the read fails. */
+export async function readPluginJSON<T>(pluginName: string, file: string): Promise<T | undefined> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch("/api/file/getFile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: `/data/storage/petal/${pluginName}/${file}` }),
+      signal: controller.signal,
+    });
+    if (response.status === 200) return await response.json() as T;
+    if (response.status === 202 || response.status === 404) {
+      const result = await response.json();
+      if (result?.code === 404) return undefined;
+    }
+    throw new Error(t("读取失败"));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function getDocumentDOM(
   id: string,
   notebook: string | undefined,

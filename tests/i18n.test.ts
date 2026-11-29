@@ -52,11 +52,11 @@ test("English UI translates built-ins without rewriting saved or custom tool nam
   assert.equal(toolLabel(config.tools[0]), "Yellow highlight");
   assert.equal(toolLabel({ id: "custom", label: "黄色高亮" }), "黄色高亮");
   assert.equal(toolLabel({ id: "yellow", label: "我的重点" }), "我的重点");
-  const actions: UIActions = { chooseStyle() {}, apply() {}, toggleContinuous() {}, refresh() {}, navigate() {}, closeToolbar() {}, manageTool() {}, deleteTool() {}, locate() {}, toggleFollow() {} };
+  const actions: UIActions = { chooseStyle() {}, apply() {}, clearFormatting() {}, toggleContinuous() {}, refresh() {}, navigate() {}, closeToolbar() {}, manageTool() {}, deleteTool() {}, locate() {}, toggleFollow() {} };
   const panel = new AnnotationPanel(actions);
   assert.match(panel.element.textContent ?? "", /Annotation Outline/);
   assert.doesNotMatch(panel.element.textContent ?? "", /[\u4e00-\u9fff]/);
-  panel.toolbar.update("yellow", true, 2, config.tools);
+  panel.toolbar!.update("yellow", true, 2, config.tools);
   assert.match(panel.element.textContent ?? "", /Yellow highlight/);
   assert.match(panel.element.textContent ?? "", /2 this session/);
   panel.destroy();

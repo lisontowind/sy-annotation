@@ -42,7 +42,7 @@ try {
   const native = page.locator('.b3-dialog--open:not([data-key="dialog-setting"])');
   const manage = async (picker, group) => {
     await picker.locator(":scope > summary").click();
-    assert.equal(await picker.locator(`[data-style-group="${group}"] [data-tool-id]`).first().getAttribute("data-tool-id"), `native:${group}:default`);
+    assert.equal(await picker.locator(`[data-style-group="${group}"] [data-tool-id]`).first().getAttribute("data-tool-id"), `native:${group}:${group === "style1" ? "error" : "default"}`);
     await picker.locator(`.sya-manage-native-colors[data-native-style-group="${group}"]`).click();
     await native.waitFor({ state: "attached" });
     await native.locator(".b3-dialog__container").waitFor();
@@ -79,8 +79,8 @@ try {
     }
     throw new Error(`Missing fixture text: ${text}`);
   }, text);
-  for (const [index, group] of ["style1", "color", "backgroundColor"].entries()) {
-    await selectStyle(page, ".sya-panel .sya-palette", `native:${group}:default`);
+  for (const [index, group] of ["clear", "color", "backgroundColor"].entries()) {
+    if (group !== "clear") await selectStyle(page, ".sya-panel .sya-palette", `native:${group}:default`);
     const before = await properties(texts[index]);
     assert.ok(before.color && before.background, "the fixture starts with both authored colors");
     if (index === 0) { assert.equal(before.href, "https://example.test/default"); assert.ok(before.marks.includes("strong") && before.marks.includes("u")); }
@@ -95,16 +95,16 @@ try {
       }
     }, texts[index]);
     const count = transactions;
-    await page.locator(".sya-panel .sya-apply").click();
+    await page.locator(group === "clear" ? ".sya-panel .sya-clear-formatting" : ".sya-panel .sya-apply").click();
     await page.evaluate(() => window.siyuan.ws.app.plugins.find(plugin => plugin.name === "sy-annotation").active.getInstance().flushPendingTransactions());
     const after = await properties(texts[index]);
     assert.equal(after.color, group === "backgroundColor" ? before.color : "");
     assert.equal(after.background, group === "color" ? before.background : "");
-    for (const mark of ["a", "strong", "em", "u"].filter(mark => before.marks.includes(mark))) assert.ok(after.marks.includes(mark), `${group} preserves ${mark}`);
+    for (const mark of ["a", "strong", "em", "u"].filter(mark => before.marks.includes(mark))) assert.equal(after.marks.includes(mark), group !== "clear" || mark === "a", `${group}: ${mark}`);
     assert.equal(after.href, before.href); assert.equal(transactions, count + 1, "each native default is one transaction");
   }
   await page.screenshot({ path: "test-results/native-default-colors.png" }); assert.deepEqual(errors, []);
-  console.log("Native color controls passed: direct native managers for all groups, preserved filter/batch drafts, three defaults, preserved typography/links and one transaction per reset.");
+  console.log("Native color controls passed: native managers, preserved filter/batch drafts, clear formatting, two color defaults, preserved link identity and one transaction per reset.");
 } finally {
   if (page && originalConfig) await page.evaluate(async config => { const plugin = window.siyuan?.ws?.app?.plugins?.find(plugin => plugin.name === "sy-annotation"); if (plugin) { plugin.config = config; await plugin.persist(); } }, originalConfig).catch(() => {});
   await browser.close();

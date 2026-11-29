@@ -161,7 +161,8 @@ export function loadToolConfig(
               }) as AnnotationTool,
           )
       : structuredClone(STYLES);
-  const selected = source?.selectedId ?? legacy?.styleId ?? "yellow";
+  const previousSelected = source?.selectedId ?? legacy?.styleId ?? "yellow";
+  const selected = previousSelected === "native:style1:default" ? "native:backgroundColor:12" : previousSelected;
   return {
     version: 1,
     tools,

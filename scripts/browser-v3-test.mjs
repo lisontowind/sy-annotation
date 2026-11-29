@@ -71,12 +71,14 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-node-id="a"] [data-type~="strong"]')?.getAttribute("style")?.includes("background3"));
   assert.equal(await page.locator(".sya-editor-indicator").count(), 0);
   await ready(4);
+  await page.waitForFunction(() => document.querySelector('.sya-card[data-annotation-key^="a:"]')?.getAttribute("data-annotation-key")?.includes("background3"));
   await card("黄色加粗").click({ button: "right" });
   assert.equal(await page.locator(".sya-replace-mode").inputValue(), "preserve");
   await page.locator(".sya-replace-mode").selectOption("replace");
   await page.locator('.sya-replace-tool[data-tool-id="yellow"]').click();
   await page.waitForFunction(() => !document.querySelector('[data-node-id="a"] [data-type~="strong"]'));
   await ready(4);
+  await page.waitForFunction(() => document.querySelector('.sya-card[data-annotation-key^="a:"]')?.getAttribute("data-annotation-key")?.includes("background12"));
   const noOpBefore = await transactions();
   await card("黄色加粗").click({ button: "right" });
   await page.locator('.sya-replace-tool[data-tool-id="yellow"]').click();

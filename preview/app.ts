@@ -1,5 +1,5 @@
 import AnnotationPlugin from "../src/index";
-import { bus, setEditor, type Plugin } from "./mock-siyuan";
+import { bus, setEditor, getFrontend, reopenDock, mobileJumps, type Plugin } from "./mock-siyuan";
 import type { IProtyle } from "siyuan";
 import { setLocale, getLocale } from "../src/i18n";
 import { emptyNativeStyles, type NativeStyleData } from "../src/native-styles";
@@ -7,6 +7,11 @@ import { emptyNativeStyles, type NativeStyleData } from "../src/native-styles";
 setLocale(new URLSearchParams(location.search).get("lang") ?? "zh-CN");
 document.documentElement.lang = getLocale();
 document.documentElement.dataset.theme = "light";
+if (getFrontend().includes("mobile")) {
+  document.body.classList.add("preview-mobile");
+  const back = document.createElement("button"); back.textContent = "☰"; back.setAttribute("aria-label", "打开标注大纲");
+  back.addEventListener("click", reopenDock); document.querySelector("#topbar")!.append(back);
+}
 if (getLocale() === "en-US") {
   document.title = "Annotation Outline · Interactive preview";
   document.querySelector(".preview-brand")!.innerHTML = '<span class="preview-brand__icon">Si</span> Annotation Outline <span class="preview-tag">Plugin demo</span>';
@@ -190,6 +195,14 @@ let nativeStyleData: NativeStyleData = JSON.parse(localStorage.getItem("preview-
 Object.assign(window, { siyuan: { config: { lang: getLocale(), appearance: { mode: 0 } }, storage: { "local-fontstyles": ["style1\u200bvar(--b3-font-background3)\u200b#214b76", "backgroundColor\u200bvar(--b3-font-background4)"] } } });
 const nativeFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
+  if (input === "/api/file/getFile") {
+    const { path } = JSON.parse(String(init?.body));
+    const content = localStorage.getItem(path.split("/").at(-1));
+    const headers = { "Content-Type": "application/json" };
+    return content === null
+      ? new Response(JSON.stringify({ code: 404, data: null }), { status: 202, headers })
+      : new Response(content, { headers });
+  }
   if (input === "/api/storage/getInlineStyles") return new Response(JSON.stringify({ code: 0, data: nativeStyleData }), { headers: { "Content-Type": "application/json" } });
   if (input === "/api/block/getBlockDOMs") {
     blockReadBatches++;
@@ -296,6 +309,8 @@ function historyStep(redo: boolean) {
 Object.assign(window, {
   annotationPreview: {
     plugin,
+    reopenDock,
+    mobileJumps,
     setNativeStyles(data: NativeStyleData, broadcast = true) {
       nativeStyleData = structuredClone(data); localStorage.setItem("preview-native-styles", JSON.stringify(data));
       let node = document.getElementById("siyuanStyle");

@@ -77,6 +77,7 @@ export function buildNativeTools(data: NativeStyleData, mode: "light" | "dark" =
   const result: AnnotationTool[] = [];
   const labels: Record<string, string> = { error: t("错误样式"), warning: t("警告样式"), info: t("信息样式"), success: t("成功样式") };
   for (const group of ["style1", "color", "backgroundColor"] as const) for (const key of ["default", ...data.order[group]]) {
+    if (group === "style1" && key === "default") continue;
     const custom = data.styles.find(style => style.id === key);
     const styles: Record<string, string> = {};
     if (custom) {

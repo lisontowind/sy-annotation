@@ -3,14 +3,18 @@ import {
   Plugin,
   getAllEditor,
   getActiveTab,
+  getActiveEditor,
+  getFrontend,
   openTab,
+  openMobileFileById,
   openSetting,
   showMessage,
   type IProtyle,
 } from "siyuan";
-import { getDocumentDOM, getBlockDOMs } from "./api";
+import { getDocumentDOM, getBlockDOMs, readPluginJSON } from "./api";
 import {
   applyAnnotation,
+  clearSelectionFormatting,
   focusAnnotation,
   readSelectionStyle,
   selectedSegments,
@@ -33,8 +37,10 @@ import {
   AnnotationPanel,
   AnnotationToolbar,
   createEditorIndicator,
+  type OutlineReadingState,
   type UIActions,
 } from "./ui";
+import { copyAnnotationMarkdown } from "./markdown";
 import { ToolManager } from "./tool-manager";
 import { NativeColorManager } from "./native-color-manager";
 import { IndexClient } from "./index-client";
@@ -63,15 +69,21 @@ function parseAnnotationsForVerification(html: string, tools: AnnotationTool[], 
 }
 
 export default class AnnotationPlugin extends Plugin {
+  private mobile = false;
   private panels = new Set<AnnotationPanel>();
+  private dockPanels = new Map<Element, AnnotationPanel>();
   private editors = new Set<IProtyle>();
   private active?: IProtyle;
   private rootId = "";
   private savedSelection?: EditorSelection;
-  private config: ToolConfig = loadToolConfig(null);
+  private config: ToolConfig = loadToolConfig(null, { styleId: "native:backgroundColor:12" });
+  private toolConfigError = false;
+  private toolConfigRetrying = false;
   private continuous = false;
   private singleShot = false;
   private follow = false;
+  private outlineEnabled = true;
+  private readingStates = new Map<string, OutlineReadingState>();
   private sessionCount = 0;
   private floating?: AnnotationToolbar;
   private manager?: ToolManager;
@@ -101,6 +113,7 @@ export default class AnnotationPlugin extends Plugin {
   private locationSource: "caret" | "viewport" = "viewport";
   private lastCaretAt = 0;
   private replacementDialog?: ReplacementDialog;
+  private replacementController?: AbortController;
   private replacementMode: ReplacementMode = "replace";
   private replacing = false;
   private contentVersion = 0;
@@ -121,9 +134,19 @@ export default class AnnotationPlugin extends Plugin {
   private actions: UIActions = {
     chooseStyle: (id) => this.chooseTool(id),
     apply: () => this.annotateOnce(),
+    clearFormatting: () => this.clearFormatting(),
     toggleContinuous: () => this.setContinuous(!this.continuous),
     refresh: () => {
       void this.refresh();
+    },
+    toggleOutline: () => this.setOutlineEnabled(!this.outlineEnabled),
+    retryToolConfig: () => void this.retryToolConfig(),
+    copyAnnotations: (outline) => {
+      void copyAnnotationMarkdown(outline).then(() => {
+        if (!this.disposed) showMessage(t("已复制 {0} 处标注", outline.count));
+      }).catch(() => {
+        if (!this.disposed) showMessage(t("无法复制标注，请检查浏览器的剪贴板权限后重试"));
+      });
     },
     navigate: (id, annotation) => this.navigate(id, annotation),
     closeToolbar: () => {
@@ -134,6 +157,7 @@ export default class AnnotationPlugin extends Plugin {
     showToolbar: () => this.showToolbar(),
     manageTool: (id, create) => this.openManager(id, create),
     createToolFromSelection: () => {
+      if (this.mobile) return;
       this.captureSelection();
       try {
         const style = readSelectionStyle(this.savedSelection);
@@ -149,6 +173,7 @@ export default class AnnotationPlugin extends Plugin {
     },
     locate: () => this.locate(false),
     toggleFollow: () => {
+      if (this.mobile || !this.outlineEnabled) return;
       this.follow = !this.follow;
       for (const panel of this.panels) panel.setFollow(this.follow);
       this.locate(false);
@@ -158,39 +183,43 @@ export default class AnnotationPlugin extends Plugin {
     getReplacementMode: () => this.replacementMode,
     setReplacementMode: (mode) => { this.replacementMode = mode; },
     replaceAnnotation: async (annotation, toolId, mode) => {
-      if (this.replacing) return;
+      if (this.mobile || !this.outlineEnabled || this.replacing) return;
       this.replacementMode = mode;
-      const controller = new AbortController();
+      this.replacementController?.abort();
+      const controller = this.replacementController = new AbortController();
       try {
         const plan = await this.prepareReplacement([annotation], toolId, mode, controller.signal, () => {});
         await this.commitReplacement(plan, controller.signal, () => {});
-      } catch (error) { if (!this.disposed) showMessage(error instanceof Error ? error.message : t("更改失败，请重试")); }
+      } catch (error) {
+        if (!this.disposed && !controller.signal.aborted) showMessage(error instanceof Error ? error.message : t("更改失败，请重试"));
+      } finally { if (this.replacementController === controller) this.replacementController = undefined; }
     },
   };
 
   async onload(): Promise<void> {
-    const [data, legacy] = await Promise.all([
-      this.loadData("tools.json").catch(() => null),
-      this.loadData("preferences.json").catch(() => null),
+    const frontend = getFrontend();
+    this.mobile = frontend === "mobile" || frontend === "browser-mobile";
+    const [, settings] = await Promise.all([
+      this.loadToolPreferences(),
+      readPluginJSON<{ outlineEnabled?: boolean }>(this.name, "settings.json").catch(() => undefined),
     ]);
-    this.config = loadToolConfig(data, legacy);
-    if (!data && !legacy?.styleId) this.config.selectedId = "native:backgroundColor:12";
+    if (this.disposed) return;
+    this.outlineEnabled = typeof settings?.outlineEnabled === "boolean" ? settings.outlineEnabled : true;
     this.unsubscribeStyles = nativeStyles.subscribe(this.onNativeStyles);
-    this.nativeColorManager = new NativeColorManager(() => typeof openSetting === "function" ? openSetting(this.app) : undefined,
-      () => { if (!this.disposed) void nativeStyles.refresh(); });
-    nativeStyles.manageColors = group => {
-      void this.nativeColorManager?.open(group).catch(error => {
-        if (!this.disposed && error?.name !== "AbortError") showMessage(error instanceof Error ? error.message : String(error));
-      });
-    };
+    if (!this.mobile) {
+      this.nativeColorManager = new NativeColorManager(() => typeof openSetting === "function" ? openSetting(this.app) : undefined,
+        () => { if (!this.disposed) void nativeStyles.refresh(); });
+      nativeStyles.manageColors = group => {
+        void this.nativeColorManager?.open(group).catch(error => {
+          if (!this.disposed && error?.name !== "AbortError") showMessage(error instanceof Error ? error.message : String(error));
+        });
+      };
+    }
 
-    if (!data)
-      this.persist().catch((error) => {
-        console.warn("[sy-annotation] 配置迁移保存失败", error);
-      });
     this.addIcons(
       '<symbol id="iconAnnotationOutline" viewBox="0 0 32 32"><path d="M6 5h20v3H6zm0 9h12v3H6zm0 9h10v3H6zm15.5 4.5-4-4L26 15l4 4z"/></symbol>',
     );
+    const plugin = this;
     this.addDock({
       type: "annotation-outline",
       config: {
@@ -201,12 +230,16 @@ export default class AnnotationPlugin extends Plugin {
       },
       data: {},
       init: (dock) => {
-        const panel = new AnnotationPanel(this.actions);
+        this.syncActiveEditor();
+        const panel = new AnnotationPanel(this.actions, this.outlineEnabled, { readOnly: this.mobile, readingStates: this.readingStates });
         dock.element.append(panel.element);
         this.panels.add(panel);
+        this.dockPanels.set(dock.element, panel);
         panel.setTools(this.availableTools);
         panel.setFollow(this.follow);
-        panel.toolbar.update(
+        panel.setOutlineBusy(this.replacing);
+        panel.setToolConfigError(this.toolConfigError, this.toolConfigRetrying);
+        panel.toolbar?.update(
           this.config.selectedId,
           this.continuous,
           this.sessionCount,
@@ -214,35 +247,39 @@ export default class AnnotationPlugin extends Plugin {
           this.singleShot,
         );
         this.setPanelDocument(panel);
-        if (this.index) panel.setAnnotations(this.index.annotations);
+        if (this.loading) panel.setLoading();
+        else if (this.index) panel.setAnnotations(this.index.annotations, this.index.headings);
         else if (this.rootId && !this.loading) void this.refresh();
       },
-      destroy: () => {
-        for (const panel of this.panels)
-          if (!panel.element.isConnected) {
-            panel.destroy();
-            this.panels.delete(panel);
-          }
+      update: () => this.syncActiveEditor(),
+      destroy: function () {
+        const panel = plugin.dockPanels.get(this.element);
+        if (!panel) return;
+        panel.destroy();
+        plugin.panels.delete(panel);
+        plugin.dockPanels.delete(this.element);
       },
     });
-    this.addCommand({
-      langKey: "toggleToolbar",
-      langText: t("显示 / 隐藏标注工具栏"),
-      hotkey: "⌥⇧H",
-      callback: () => this.toggleToolbar(),
-    });
-    this.addCommand({
-      langKey: "toggleContinuous",
-      langText: t("开启 / 结束连续标注"),
-      hotkey: "⌥⌘H",
-      callback: () => this.setContinuous(!this.continuous),
-    });
-    this.addCommand({
-      langKey: "applyAnnotation",
-      langText: t("使用当前工具标注一次"),
-      hotkey: "⌥⇧M",
-      callback: () => this.annotateOnce(),
-    });
+    if (!this.mobile) {
+      this.addCommand({
+        langKey: "toggleToolbar",
+        langText: t("显示 / 隐藏标注工具栏"),
+        hotkey: "⌥⇧H",
+        callback: () => this.toggleToolbar(),
+      });
+      this.addCommand({
+        langKey: "toggleContinuous",
+        langText: t("开启 / 结束连续标注"),
+        hotkey: "⌥⌘H",
+        callback: () => this.setContinuous(!this.continuous),
+      });
+      this.addCommand({
+        langKey: "applyAnnotation",
+        langText: t("使用当前工具标注一次"),
+        hotkey: "⌥⇧M",
+        callback: () => this.annotateOnce(),
+      });
+    }
     for (const event of [
       "loaded-protyle-static",
       "loaded-protyle-dynamic",
@@ -253,18 +290,13 @@ export default class AnnotationPlugin extends Plugin {
       this.eventBus.on(event, this.onEditorEvent);
     this.eventBus.on("destroy-protyle", this.onEditorDestroy);
     this.eventBus.on("ws-main", this.onTransaction);
-    document.addEventListener("selectionchange", this.captureSelection);
-    document.addEventListener("pointerup", this.onPointerUp);
-    document.addEventListener("keyup", this.onKeyUp);
-    document.addEventListener("keydown", this.onKeyDown, true);
-    document.addEventListener("scroll", this.scheduleLocate, {
-      capture: true,
-      passive: true,
-    });
-    document.addEventListener("wheel", this.onViewportIntent, {
-      capture: true,
-      passive: true,
-    });
+    if (!this.mobile) {
+      document.addEventListener("selectionchange", this.captureSelection);
+      document.addEventListener("pointerup", this.onPointerUp);
+      document.addEventListener("keyup", this.onKeyUp);
+      document.addEventListener("keydown", this.onKeyDown, true);
+    }
+    this.setOutlineListeners(this.outlineEnabled);
     this.colorEnvironmentKey = JSON.stringify(readColorEnvironment());
     this.themeObserver = new MutationObserver(this.onThemeSignal);
     this.themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme-mode", "data-theme", "data-light-theme", "data-dark-theme", "style", "class"] });
@@ -275,17 +307,30 @@ export default class AnnotationPlugin extends Plugin {
   }
 
   onLayoutReady(): void {
-    this.topbar = this.addTopBar({
+    if (!this.mobile) this.topbar = this.addTopBar({
       icon: "iconAnnotationOutline",
       title: t("标注工具栏"),
       position: "right",
       callback: () => this.toggleToolbar(),
     });
     for (const editor of getAllEditor()) this.editors.add(editor.protyle);
-    const model = getActiveTab()?.model as unknown as
-      | { editor?: { protyle: IProtyle } }
-      | undefined;
-    if (model?.editor?.protyle) this.activate(model.editor.protyle);
+    this.syncActiveEditor();
+  }
+
+  private currentEditor(): IProtyle | undefined {
+    if (this.mobile) {
+      if (typeof getActiveEditor === "function") return getActiveEditor()?.protyle;
+      const mobile = window.siyuan?.mobile;
+      return (mobile?.popEditor ?? mobile?.editor)?.protyle;
+    }
+    const model = typeof getActiveTab === "function" ? getActiveTab()?.model as unknown as
+      { editor?: { protyle: IProtyle } } | undefined : undefined;
+    return model?.editor?.protyle;
+  }
+
+  private syncActiveEditor(): void {
+    const editor = this.currentEditor();
+    if (editor?.block?.rootID) this.activate(editor);
   }
 
   onunload(): void {
@@ -296,10 +341,8 @@ export default class AnnotationPlugin extends Plugin {
     document.removeEventListener("load", this.onThemeLoad, true);
     if (this.themeFrame !== undefined) cancelAnimationFrame(this.themeFrame);
     this.repairDialog?.close(true);
-    this.generation++;
-    this.requestController?.abort();
-    this.indexer?.destroy();
-    clearTimeout(this.refreshTimer);
+    this.replacementController?.abort(); this.replacementController = undefined;
+    this.releaseOutlineIndex();
     clearTimeout(this.paintTimer);
     if (this.locateFrame !== undefined) cancelAnimationFrame(this.locateFrame);
     for (const event of [
@@ -316,8 +359,7 @@ export default class AnnotationPlugin extends Plugin {
     document.removeEventListener("pointerup", this.onPointerUp);
     document.removeEventListener("keyup", this.onKeyUp);
     document.removeEventListener("keydown", this.onKeyDown, true);
-    document.removeEventListener("scroll", this.scheduleLocate, true);
-    document.removeEventListener("wheel", this.onViewportIntent, true);
+    this.setOutlineListeners(false);
     this.floating?.destroy();
     this.manager?.close();
     this.replacementDialog?.close(true);
@@ -328,20 +370,107 @@ export default class AnnotationPlugin extends Plugin {
     for (const panel of this.panels) panel.destroy();
     this.editors.clear();
     this.panels.clear();
+    this.dockPanels.clear();
     this.indicators.clear();
+    this.readingStates.clear();
+  }
+
+  private async loadToolPreferences(): Promise<void> {
+    try {
+      const data = await readPluginJSON<ToolConfig | null>(this.name, "tools.json");
+      if (data !== undefined && (data?.version !== 1 || !Array.isArray(data.tools))) throw new Error();
+      const legacy = data?.selectedId == null
+        ? await readPluginJSON<{ styleId?: string }>(this.name, "preferences.json")
+        : undefined;
+      const config = loadToolConfig(data, !legacy?.styleId && data === undefined ? { styleId: "native:backgroundColor:12" } : legacy);
+      if (data && data.tools.length !== config.tools.length) throw new Error();
+      if (this.disposed) return;
+      this.toolConfigError = false;
+      this.config = config;
+      if (!this.mobile && (data === undefined || data.selectedId === "native:style1:default"))
+        void this.persist().catch((error) => console.warn("[sy-annotation] 配置迁移保存失败", error));
+    } catch {
+      this.toolConfigError = true;
+    }
+  }
+
+  private async retryToolConfig(): Promise<void> {
+    if (!this.toolConfigError || this.toolConfigRetrying || this.disposed) return;
+    this.toolConfigRetrying = true;
+    for (const panel of this.panels) panel.setToolConfigError(true, true);
+    const previousTool = this.config.selectedId;
+    await this.loadToolPreferences();
+    this.toolConfigRetrying = false;
+    if (this.disposed) return;
+    for (const panel of this.panels) panel.setToolConfigError(this.toolConfigError);
+    if (!this.toolConfigError) {
+      if (previousTool !== this.config.selectedId) this.setContinuous(false);
+      this.onNativeStyles();
+    }
   }
 
   private persist(): Promise<void> {
+    if (this.mobile) return Promise.resolve();
+    if (this.toolConfigError) return Promise.reject(new Error(t("暂时无法读取标注工具配置")));
     const snapshot = structuredClone(this.config);
     const save = this.preferences
       .catch(() => undefined)
       .then(async () => {
-        await this.saveData("tools.json", snapshot);
+        const result = await this.saveData("tools.json", snapshot);
+        if (typeof result?.code === "number" && result.code !== 0) throw new Error(t("工具选择保存失败，本次仍可正常标注"));
       });
     this.preferences = save;
     return save;
   }
+  private setOutlineListeners(enabled: boolean): void {
+    document.removeEventListener("scroll", this.scheduleLocate, true);
+    document.removeEventListener("wheel", this.onViewportIntent, true);
+    if (enabled) {
+      document.addEventListener("scroll", this.scheduleLocate, { capture: true, passive: true });
+      document.addEventListener("wheel", this.onViewportIntent, { capture: true, passive: true });
+    }
+  }
+  private releaseOutlineIndex(): void {
+    this.generation++;
+    this.requestController?.abort(); this.requestController = undefined;
+    this.indexer?.destroy(); this.indexer = undefined;
+    this.index = undefined; this.contentKey = "";
+    this.queued = []; this.loading = this.patching = this.needsRefresh = false;
+    clearTimeout(this.refreshTimer); this.refreshTimer = undefined;
+    if (this.locateFrame !== undefined) cancelAnimationFrame(this.locateFrame);
+    this.locateFrame = undefined;
+    this.caretBlockId = ""; this.caretOffset = 0; this.lastCaretAt = 0;
+    this.locationSource = "viewport";
+  }
+  private setOutlineEnabled(enabled: boolean): void {
+    if (this.disposed || enabled === this.outlineEnabled) return;
+    if (this.replacing) { showMessage(t("正在修改，请稍候")); return; }
+    this.outlineEnabled = enabled;
+    this.setOutlineListeners(enabled);
+    if (!enabled) {
+      this.readingStates.clear();
+      this.documentEpoch++;
+      this.releaseOutlineIndex();
+      this.pendingJump = undefined;
+      this.follow = false;
+      this.replacementController?.abort(); this.replacementController = undefined;
+      this.replacementDialog?.close(true); this.replacementDialog = undefined;
+      this.repairDialog?.close(true); this.repairDialog = undefined;
+      this.replacementContexts = new WeakMap(); this.toolRepairContexts = new WeakMap();
+    }
+    for (const panel of this.panels) panel.setOutlineEnabled(enabled);
+    if (enabled) {
+      this.syncActiveEditor();
+      if (this.rootId && !this.loading) void this.refresh();
+    }
+    const snapshot = { outlineEnabled: enabled };
+    const save = this.preferences.catch(() => undefined).then(async () => { await this.saveData("settings.json", snapshot); });
+    this.preferences = save;
+    void save.catch(() => { if (!this.disposed) showMessage(t("大纲开关保存失败，当前状态仍然有效，重启后可能无法保留")); });
+  }
   private async commitTools(tools: AnnotationTool[]): Promise<void> {
+    if (this.mobile) return;
+    if (this.toolConfigError) throw new Error(t("暂时无法读取标注工具配置"));
     this.repairDialog?.stateChanged();
     const previous = this.config;
     const deletedActive = !isNativeToolId(this.config.selectedId) && !tools.some(
@@ -362,7 +491,7 @@ export default class AnnotationPlugin extends Plugin {
     for (const panel of this.panels) panel.setTools(this.availableTools);
     this.updateTools();
     const generation = this.generation;
-    if (this.indexer && !this.loading) {
+    if (this.outlineEnabled && this.indexer && !this.loading) {
       try {
         const index = await this.indexer.send({
           kind: "tools",
@@ -375,6 +504,8 @@ export default class AnnotationPlugin extends Plugin {
     }
   }
   private openManager(id?: string, create = false, initialStyle?: Pick<AnnotationTool, "marks" | "styles">): void {
+    if (this.mobile) return;
+    if (this.toolConfigError) { showMessage(t("暂时无法读取标注工具配置")); return; }
     this.manager?.close();
     this.manager = new ToolManager(
       this.config.tools,
@@ -390,7 +521,7 @@ export default class AnnotationPlugin extends Plugin {
     if (isNativeToolId(this.config.selectedId) && !this.availableTools.some(tool => tool.id === this.config.selectedId)) this.setContinuous(false);
     // Enqueue new tool descriptors before any queries from the refreshed UI.
     const generation = this.generation;
-    if (this.indexer && !this.loading) void this.indexer.send({ kind: "tools", tools: this.availableTools }).then(index => {
+    if (this.outlineEnabled && this.indexer && !this.loading) void this.indexer.send({ kind: "tools", tools: this.availableTools }).then(index => {
       if (!this.disposed && generation === this.generation && index) this.publish(index);
     }).catch(error => this.reportError(error, generation));
     for (const panel of this.panels) panel.setTools(this.availableTools);
@@ -416,17 +547,19 @@ export default class AnnotationPlugin extends Plugin {
     });
   };
   private chooseTool(id: string): void {
+    if (this.mobile) return;
     if (!this.availableTools.some((tool) => tool.id === id)) {
       this.openManager(undefined, true);
       return;
     }
     this.config.selectedId = id;
-    this.persist().catch(() =>
+    if (!this.toolConfigError) this.persist().catch(() =>
       showMessage(t("工具选择保存失败，本次仍可正常标注")),
     );
     this.updateTools();
   }
   private annotateOnce(): void {
+    if (this.mobile) return;
     if (!this.availableTools.some((tool) => tool.id === this.config.selectedId)) {
       if (isNativeToolId(this.config.selectedId)) { showMessage(nativeUnavailableMessage()); return; }
       this.openManager(undefined, true);
@@ -443,6 +576,29 @@ export default class AnnotationPlugin extends Plugin {
     this.updateTools();
     if (this.savedSelection) this.paint(false);
   }
+  private clearFormatting(): void {
+    if (this.mobile) return;
+    this.setContinuous(false);
+    if (this.painting || this.replacing) return;
+    this.captureSelection();
+    const target = this.savedSelection;
+    if (!target || !validateSelection(target.protyle, target.range)) {
+      showMessage(t("请先选中需要清除样式的正文文字"));
+      return;
+    }
+    this.painting = true;
+    try {
+      const blocks = [...new Set(selectedSegments(target.protyle, target.range).map(segment => segment.block))];
+      if (!clearSelectionFormatting(target)) return;
+      this.savedSelection = { protyle: target.protyle, range: target.protyle.toolbar!.range.cloneRange() };
+      if (this.outlineEnabled && target.protyle === this.active) this.queueChanges(blocks.map(block => ({ action: "update", id: block.dataset.nodeId!, html: block.outerHTML })));
+    } catch (error) {
+      console.error("[sy-annotation] 清除样式失败", error);
+      showMessage(t("清除样式未完成，请重新选择文字后重试"));
+    } finally {
+      this.painting = false;
+    }
+  }
   private activate(protyle: IProtyle): void {
     this.editors.add(protyle);
     this.active = protyle;
@@ -454,36 +610,27 @@ export default class AnnotationPlugin extends Plugin {
       this.replacementDialog?.close(true);
       this.repairDialog?.stateChanged();
       this.rootId = id;
-      this.generation++;
-      this.requestController?.abort();
-      this.indexer?.destroy();
-      this.indexer = undefined;
-      this.index = undefined;
-      this.loading = this.patching = this.needsRefresh = false;
-      this.queued = [];
+      this.releaseOutlineIndex();
       this.savedSelection = undefined;
       this.caretBlockId = "";
       this.caretOffset = 0;
       this.locationSource = "viewport";
       clearTimeout(this.refreshTimer);
-      for (const panel of this.panels) {
-        this.setPanelDocument(panel);
-        panel.setAnnotations([]);
-      }
+      for (const panel of this.panels) this.setPanelDocument(panel);
       if (id) void this.refresh();
     } else for (const panel of this.panels) this.setPanelDocument(panel);
     this.updateIndicators();
     this.scheduleLocate();
   }
   private onEditorEvent = (event: CustomEvent<{ protyle: IProtyle }>): void => {
-    const protyle = event.detail.protyle;
+    const protyle = (this.mobile ? this.currentEditor() : undefined) ?? event.detail.protyle;
     if (!protyle?.block?.rootID) return;
     this.editors.add(protyle);
     const loading = [
       "loaded-protyle-static",
       "loaded-protyle-dynamic",
     ].includes(event.type);
-    if (!loading || !this.active || this.active === protyle)
+    if (this.mobile || !loading || !this.active || this.active === protyle)
       this.activate(protyle);
     else this.updateIndicators();
     this.resolvePendingJump();
@@ -502,17 +649,8 @@ export default class AnnotationPlugin extends Plugin {
       this.active = undefined;
       if (this.singleShot) { this.singleShot = false; this.updateTools(); }
       this.rootId = "";
-      this.generation++;
-      this.requestController?.abort();
-      this.indexer?.destroy();
-      this.indexer = undefined;
-      this.index = undefined;
-      this.queued = [];
-      this.loading = this.patching = false;
-      for (const panel of this.panels) {
-        this.setPanelDocument(panel);
-        panel.setAnnotations([]);
-      }
+      this.releaseOutlineIndex();
+      for (const panel of this.panels) this.setPanelDocument(panel);
     }
   };
   private onTransaction = (
@@ -522,7 +660,7 @@ export default class AnnotationPlugin extends Plugin {
     if (["setLocalStorageVal", "setLocalStorageVals", "removeLocalStorageVal", "removeLocalStorageVals"].includes(event.detail.cmd || "")) {
       queueMicrotask(() => { if (!this.disposed) this.updateTools(); });
     }
-    if (!this.rootId) return;
+    if (!this.outlineEnabled || this.disposed || !this.rootId) return;
     if (event.detail.cmd === "transactions") {
       const changes = transactionChanges(
         event.detail.data,
@@ -547,7 +685,7 @@ export default class AnnotationPlugin extends Plugin {
       for (const panel of this.panels) this.setPanelDocument(panel);
   };
   private queueChanges(changes: BlockChange[]): void {
-    if (!changes.length) return;
+    if (!this.outlineEnabled || this.disposed || !changes.length) return;
     this.queued.push(...changes);
     if (!this.loading) void this.flushChanges();
   }
@@ -556,6 +694,7 @@ export default class AnnotationPlugin extends Plugin {
       this.patching ||
       this.loading ||
       this.disposed ||
+      !this.outlineEnabled ||
       !this.indexer ||
       !this.queued.length
     )
@@ -606,7 +745,7 @@ export default class AnnotationPlugin extends Plugin {
       return;
     }
     if (
-      selection.focusNode &&
+      this.outlineEnabled && selection.focusNode &&
       this.active?.wysiwyg?.element.contains(selection.focusNode)
     ) {
       const position = readingPosition(selection.focusNode, selection.focusOffset);
@@ -672,6 +811,7 @@ export default class AnnotationPlugin extends Plugin {
     }
   };
   private paint(automatic: boolean): void {
+    if (this.mobile) return;
     if (this.painting || this.replacing) return;
     this.captureSelection();
     const target = this.savedSelection;
@@ -695,7 +835,7 @@ export default class AnnotationPlugin extends Plugin {
       this.savedSelection = undefined;
       window.getSelection()?.collapseToEnd();
       this.updateTools();
-      if (target.protyle === this.active)
+      if (this.outlineEnabled && target.protyle === this.active)
         this.queueChanges(
           blocks.map((block) => ({
             action: "update",
@@ -712,6 +852,7 @@ export default class AnnotationPlugin extends Plugin {
     }
   }
   private setContinuous(value: boolean): void {
+    if (this.mobile) return;
     if (value && !this.availableTools.some(tool => tool.id === this.config.selectedId)) {
       if (isNativeToolId(this.config.selectedId)) { showMessage(nativeUnavailableMessage()); return; }
       this.openManager(undefined, true);
@@ -725,6 +866,7 @@ export default class AnnotationPlugin extends Plugin {
     this.updateTools();
   }
   private showToolbar(): void {
+    if (this.mobile) return;
     if (!this.floating) {
       this.floating = new AnnotationToolbar(this.actions, true);
       document.body.append(this.floating.element);
@@ -743,7 +885,7 @@ export default class AnnotationPlugin extends Plugin {
   }
   private updateTools(): void {
     for (const panel of this.panels)
-      panel.toolbar.update(
+      panel.toolbar?.update(
         this.config.selectedId,
         this.continuous,
         this.sessionCount,
@@ -782,15 +924,18 @@ export default class AnnotationPlugin extends Plugin {
   }
   private setPanelDocument(panel: AnnotationPanel): void {
     const id = this.active?.block.rootID ?? "";
+    // Mobile renders its document name in the host toolbar, outside Protyle's title.
+    const mobileTitle = this.mobile ? document.querySelector<HTMLInputElement>("#toolbarName")?.value : "";
     panel.element.dataset.rootId = id;
     panel.setDocument(
       id,
       id
-        ? this.active?.title?.editElement?.textContent || t("未命名文档")
+        ? this.active?.title?.editElement?.textContent || mobileTitle || t("未命名文档")
         : t("打开文档开始阅读"),
     );
   }
   private scheduleRefresh(): void {
+    if (!this.outlineEnabled || this.disposed) return;
     if (this.loading) {
       this.needsRefresh = true;
       return;
@@ -801,7 +946,7 @@ export default class AnnotationPlugin extends Plugin {
     }, 350);
   }
   private async refresh(): Promise<void> {
-    if (this.disposed || !this.rootId || !this.active || !this.panels.size)
+    if (!this.outlineEnabled || this.disposed || !this.rootId || !this.active || !this.panels.size)
       return;
     if (this.loading) {
       this.needsRefresh = true;
@@ -858,6 +1003,7 @@ export default class AnnotationPlugin extends Plugin {
     }
   }
   private publish(index: DocumentIndex): void {
+    if (!this.outlineEnabled || this.disposed) return;
     const key = JSON.stringify([index.order, index.headings, index.annotations.map((a) => [a.blockId, a.start, a.end, a.text, a.signature, a.runs, a.headings.map((h) => h.id)])]);
     if (key !== this.contentKey) { this.contentKey = key; this.contentVersion++; this.repairDialog?.stateChanged(); }
     this.index = index;
@@ -865,12 +1011,15 @@ export default class AnnotationPlugin extends Plugin {
     this.scheduleLocate();
   }
   private queryAnnotations(request: QueryRequest) {
+    if (!this.outlineEnabled || this.disposed) return Promise.reject(new DOMException(t("标注大纲已停用"), "AbortError"));
     if (request.catalogRevision !== undefined && request.catalogRevision !== nativeStyles.revision) return Promise.reject(new Error(t("样式库已更新，请重新查找")));
     if (request.rootId !== this.rootId) return Promise.reject(new Error(t("文档已切换")));
     if (this.indexer) return this.indexer.query(request);
     return Promise.resolve({ rootId: request.rootId, version: request.version, catalogRevision: request.catalogRevision, keys: new QueryEngine(this.availableTools, request.environment).select(this.index?.annotations ?? [], request.query).map((a) => a.key) });
   }
   private openBulk(query: AnnotationQuery, annotation?: Annotation): void {
+    if (this.mobile) return;
+    if (!this.outlineEnabled) return;
     if (!this.index || !this.active || this.loading || this.replacing) { showMessage(t("请等待当前文档索引完成")); return; }
     this.replacementDialog?.close();
     this.replacementDialog = new ReplacementDialog(this.index.annotations, this.availableTools, readColorEnvironment(), query, this.replacementMode, annotation,
@@ -886,6 +1035,7 @@ export default class AnnotationPlugin extends Plugin {
       (mode) => { this.replacementMode = mode; });
   }
   private async openColorRepair(): Promise<void> {
+    if (this.mobile) return;
     if (this.replacing || this.disposed) return;
     this.manager?.close(); this.repairDialog?.close();
     const backup = await this.loadData("tools-theme-backup.json").catch(() => null);
@@ -914,7 +1064,7 @@ export default class AnnotationPlugin extends Plugin {
         const config = loadToolConfig(saved);
         if (config.tools.length !== saved.tools.length) throw new Error(t("工具备份无效或不存在"));
         await this.commitTools(config.tools);
-      }, !!backup,
+      }, !!backup, this.outlineEnabled,
     );
   }
   private async prepareColorRepair(scope: RepairScope, mappings: ColorMapping[], signal: AbortSignal): Promise<ColorRepairPlan> {
@@ -955,6 +1105,7 @@ export default class AnnotationPlugin extends Plugin {
   }
   private async flushForReplacement(signal: AbortSignal): Promise<void> {
     signal.throwIfAborted();
+    if (!this.outlineEnabled) throw new Error(t("请先启用标注大纲"));
     const editor = this.active;
     if (!editor || editor.disabled || this.disposed) throw new Error(t("当前文档不可编辑"));
     await editor.getInstance().flushPendingTransactions?.();
@@ -964,7 +1115,7 @@ export default class AnnotationPlugin extends Plugin {
       signal.throwIfAborted(); await new Promise((resolve) => setTimeout(resolve, 20));
     }
     signal.throwIfAborted();
-    if (editor !== this.active || !this.index || this.loading || this.patching || this.queued.length) throw new Error(t("文档尚未就绪，请重试"));
+    if (!this.outlineEnabled || editor !== this.active || !this.index || this.loading || this.patching || this.queued.length) throw new Error(t("文档尚未就绪，请重试"));
   }
   private async forReplacementBlocks<T>(items: T[], signal: AbortSignal, operation: (item: T, index: number) => Promise<void>): Promise<void> {
     let cursor = 0;
@@ -976,6 +1127,7 @@ export default class AnnotationPlugin extends Plugin {
     for (const result of results) if (result.status === "rejected") throw result.reason;
   }
   private async readReplacementBlocks(ids: string[], protyle: IProtyle, signal: AbortSignal, operation: (id: string, html: string, index: number) => Promise<void>, forceSnapshot = false): Promise<void> {
+    signal.throwIfAborted();
     // getBlockDOMs reloads the source tree for every ID. Large jobs need just one
     // authoritative document snapshot per phase, without mounting it in the editor.
     if (forceSnapshot || ids.length >= 32) {
@@ -1027,10 +1179,11 @@ export default class AnnotationPlugin extends Plugin {
     return plan;
   }
   private async commitReplacement(plan: BlockEditPlan, signal: AbortSignal, progress: ProgressReporter): Promise<void> {
+    if (this.mobile) return;
     if (this.replacing) throw new Error(t("正在修改，请稍候"));
     const context = this.replacementContexts.get(plan);
     const valid = () => {
-      if (!context) return false;
+      if (!this.outlineEnabled || !context) return false;
       const reasons = { disposed: this.disposed, document: plan.rootId !== this.rootId || context.protyle !== this.active || context.epoch !== this.documentEpoch, content: context.version !== this.contentVersion, tool: context.tools !== JSON.stringify(this.config.tools), theme: JSON.stringify(context.environment) !== JSON.stringify(readColorEnvironment()) };
       if (Object.values(reasons).some(Boolean)) { console.debug("[sy-annotation] 替换预览已失效", reasons); return false; }
       return true;
@@ -1038,6 +1191,7 @@ export default class AnnotationPlugin extends Plugin {
     if (!valid()) throw new Error(t("内容或工具已变化，请重新预览"));
     if (!plan.changed) return;
     this.replacing = true;
+    for (const panel of this.panels) panel.setOutlineBusy(true);
     const editorStates = [...this.editors].filter((e) => e.block.rootID === plan.rootId).map((e) => ({ element: e.element, inert: e.element.inert }));
     try {
       progress({ phase: "validating", completed: 0, total: plan.changed, message: t("正在校验原文，尚未写入") });
@@ -1078,11 +1232,15 @@ export default class AnnotationPlugin extends Plugin {
       this.replacementContexts.delete(plan);
       progress({ phase: "done", completed: plan.changed, total: plan.changed });
       showMessage(t("已修改 {0} 处标注，可在正文中一次撤销", plan.changed));
-    } finally { editorStates.forEach(({ element, inert }) => { element.inert = inert; }); this.replacing = false; }
+    } finally {
+      editorStates.forEach(({ element, inert }) => { element.inert = inert; }); this.replacing = false;
+      for (const panel of this.panels) panel.setOutlineBusy(false);
+    }
   }
   private reportError(error: unknown, generation: number): void {
     if (
       this.disposed ||
+      !this.outlineEnabled ||
       generation !== this.generation ||
       (error instanceof DOMException && error.name === "AbortError")
     )
@@ -1093,7 +1251,7 @@ export default class AnnotationPlugin extends Plugin {
       );
   }
   private scheduleLocate = (event?: Event): void => {
-    if (this.disposed || !this.active) return;
+    if (!this.outlineEnabled || this.disposed || !this.active) return;
     if (
       event?.type === "scroll" &&
       event.target instanceof Node &&
@@ -1123,6 +1281,7 @@ export default class AnnotationPlugin extends Plugin {
     quiet: boolean,
     preferViewport = this.locationSource === "viewport",
   ): void {
+    if (!this.outlineEnabled) return;
     const editor = this.active;
     if (!editor || !this.index) {
       if (!quiet) showMessage(t("请先打开文档并等待标注索引完成"));
@@ -1185,6 +1344,16 @@ export default class AnnotationPlugin extends Plugin {
     }
   }
   private navigate(id: string, annotation?: Annotation): void {
+    if (this.mobile) {
+      // Let the host close its dock and load folded/unmounted blocks. Never request editor focus.
+      const jump = this.pendingJump = { id, annotation, expires: Date.now() + 6000 };
+      openMobileFileById(this.app, id, ["cb-get-hl"], "center", this.active?.notebookId, protyle => {
+        if (this.disposed || this.pendingJump !== jump) return;
+        this.activate(protyle);
+        this.resolvePendingJump();
+      });
+      return;
+    }
     const block = this.active?.wysiwyg?.element.querySelector<HTMLElement>(
       `[data-node-id="${CSS.escape(id)}"]`,
     );
@@ -1211,7 +1380,7 @@ export default class AnnotationPlugin extends Plugin {
     );
     if (block?.getClientRects().length) {
       this.pendingJump = undefined;
-      focusAnnotation(block, pending.annotation);
+      focusAnnotation(block, pending.annotation, { select: !this.mobile });
     }
   }
 }

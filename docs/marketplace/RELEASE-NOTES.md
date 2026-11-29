@@ -1,3 +1,31 @@
+# 标注大纲 / Annotation Outline 0.4.5
+
+## 中文
+
+- 在结果计数旁复制当前筛选结果为 Markdown。摘录按章节排列，每条附原文块链接，包含折叠章节和编辑器尚未加载的标注。
+- 在当前会话中记住最近 50 篇文档的搜索、筛选、章节折叠与列表位置。切回文档或重开侧栏可继续回顾。
+- 中文输入法提交后才发起搜索。用 Enter 折叠或展开标题后，焦点仍在该标题的折叠按钮上。
+- 工具配置读取失败时保留原文件，侧栏可重试。插件只在确认文件不存在时初始化默认配置。
+- 新增手机客户端与手机浏览器的只读标注大纲，保留搜索、样式与组合筛选、标题折叠、计数、刷新和定位当前位置。
+- 点击标题或标注卡片可收起侧栏并跳转原文，支持尚未加载的正文块，不主动聚焦编辑器或选择文字；适配窄屏、横竖屏及软键盘。
+- 手机端不提供标注、清除格式、样式替换及工具和颜色管理，也不自动改写工具配置；桌面端保留完整功能。
+- 新增大纲启停开关，关闭后释放索引线程和列表缓存；桌面标注工具仍可使用，再次开启会重新读取当前文档。
+- 桌面工具栏新增清除格式按钮，跨段清除可一次撤销；修复上下标格式叠加，保留链接、块引用和备注的原有范围。
+
+## English
+
+- Copy the current results as Markdown using the button next to the result count. Excerpts follow the outline’s heading order and include source block links, collapsed sections and unloaded blocks.
+- The outline remembers search, filters, collapsed sections and scroll position for the 50 most recent documents in the current session. Switch back to a document or reopen the dock to pick up where you left off.
+- Search waits for Chinese IME composition to finish. Pressing Enter to fold or unfold a heading keeps focus on its toggle.
+- If the saved tools cannot be read, the original file is preserved and the sidebar offers a retry. Defaults are written only after the file is confirmed missing.
+- Added a read-only annotation outline for mobile apps and mobile browsers, including search, style and advanced filters, heading folding, counts, refresh and current-position location.
+- Tapping a heading or card closes the sidebar and opens its source, including unloaded blocks, without requesting editor focus or selecting text. Adapted controls and dialogs for narrow screens, rotation and the on-screen keyboard.
+- Mobile does not expose annotation, formatting removal, style replacement, or tool and color management, and does not automatically rewrite tool configuration. Desktop retains its full functionality.
+- Added an outline switch that releases the index worker and list caches when disabled. Desktop annotation tools remain available; enabling the outline reloads the current document.
+- Added a desktop clear-formatting action with one-step undo across paragraphs. Fixed stacked superscript/subscript formatting while preserving link, block-reference and memo scopes.
+
+---
+
 # 标注大纲 / Annotation Outline 0.4.3
 
 ## 中文
